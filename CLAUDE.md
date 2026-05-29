@@ -1,0 +1,133 @@
+# CLAUDE.md — Aprendizados do Projeto
+
+## Visão Geral
+
+Este repositório contém um **assistente virtual de vendas para WhatsApp** implementado em duas formas paralelas:
+
+1. **Python/FastAPI** — servidor webhook standalone (`main.py` + `bot/`)
+2. **n8n** — workflow visual de automação (ID: `YFnR1MXU14kaWOXu`)
+
+---
+
+## Stack Técnica
+
+| Componente | Tecnologia |
+|---|---|
+| Webhook server | FastAPI + Uvicorn |
+| IA conversacional | Claude (anthropic SDK) — Sonnet para respostas, Haiku para intenção |
+| Banco de dados | Supabase (PostgreSQL) |
+| Mensageria | WhatsApp Cloud API (Meta) |
+| Agendamento | APScheduler (Python) / Schedule Trigger (n8n) |
+| Automação visual | n8n workflow |
+
+---
+
+## Arquitetura Python
+
+```
+main.py                  FastAPI: webhook GET (verificação) + POST (handler)
+bot/agent.py             Interface Claude: chat() + detect_intent()
+bot/whatsapp.py          WhatsApp Cloud API: send_text, send_buttons, parse_webhook
+bot/supabase_client.py   Todas operações de BD
+bot/sales_flow.py        Funil de vendas + construção de system prompt
+migrations/001_initial.sql  Schema completo do banco
+```
+
+### Variáveis de ambiente necessárias (ver .env.example)
+- `WHATSAPP_TOKEN` — token permanente Meta
+- `WHATSAPP_PHONE_NUMBER_ID` — ID do número WhatsApp Business
+- `WHATSAPP_VERIFY_TOKEN` — token customizado para verificação do webhook
+- `ANTHROPIC_API_KEY`
+- `SUPABASE_URL` + `SUPABASE_SERVICE_KEY` (usar service role, não anon)
+
+---
+
+## Funil de Vendas
+
+```
+GREETING → QUALIFICATION → PRESENTATION → NEGOTIATION → CLOSED
+                                                       ↘ LOST
+```
+
+O agente Max avança estágios baseado na intenção detectada pelo Claude Haiku.
+
+---
+
+## Schema do Banco (Supabase)
+
+Tabelas: `leads`, `conversations`, `messages`, `processed_messages`, `products`, `reminders`
+
+**Constraint adicional necessária para o workflow n8n:**
+```sql
+ALTER TABLE conversations ADD CONSTRAINT uq_lead UNIQUE (lead_id);
+```
+
+---
+
+## Workflow n8n
+
+**ID:** `YFnR1MXU14kaWOXu`
+**URL:** `https://n8n.vps8247.panel.icontainer.net/workflow/YFnR1MXU14kaWOXu`
+
+### Variáveis n8n (Settings > Variables)
+- `SUPABASE_URL`
+- `SUPABASE_SERVICE_KEY`
+
+### Credenciais n8n
+- `WhatsApp Trigger API`
+- `WhatsApp Business Cloud`
+- `Supabase API` — já auto-atribuída
+- `Anthropic API` — já auto-atribuída
+
+### Padrão de upsert usado nos HTTP Request nodes
+```
+POST {SUPABASE_URL}/rest/v1/{tabela}
+Headers:
+  Prefer: resolution=merge-duplicates,return=representation
+  apikey: {SUPABASE_SERVICE_KEY}
+  Authorization: Bearer {SUPABASE_SERVICE_KEY}
+```
+Isso resolve o problema de "find or create" atomicamente usando a constraint UNIQUE da tabela.
+
+---
+
+## Decisões de Design
+
+### Deduplicação de mensagens
+WhatsApp pode reenviar o mesmo webhook. A solução usada foi **inserção atômica com unique constraint** na tabela `processed_messages`. Em Python: `try_mark_message_processed()` que captura violação de constraint. No n8n, o agente recebe o mesmo `messageId` mas a lógica fica no Claude.
+
+### Por que dois HTTP Request nodes no n8n?
+O nó dedicado `n8n-nodes-base.supabase` não suporta upsert (INSERT ON CONFLICT). Para operações que precisam de find-or-create, usar HTTP Request com o header `Prefer: resolution=merge-duplicates`.
+
+### Separação agent.py vs sales_flow.py
+- `agent.py` — pura interface LLM (sem lógica de negócio)
+- `sales_flow.py` — estado do funil, transições, construção de prompts
+
+### Claude Haiku para intenção
+Detecção de intenção usa `claude-haiku-4-5-20251001` (rápido e barato) em vez do Sonnet, pois é uma classificação simples de uma palavra.
+
+### Cron no APScheduler
+Formato correto para campos: `minute[0] hour[1] day[2] month[3] day_of_week[4]`
+```python
+# "0 9 * * *" → dispara diariamente às 9h
+minute=cron_expr[0], hour=cron_expr[1], day=cron_expr[2],
+month=cron_expr[3], day_of_week=cron_expr[4]
+```
+
+---
+
+## Como Rodar (Python)
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env
+# preencher .env com credenciais reais
+python main.py
+# expor porta 8000 com ngrok ou similar para o webhook da Meta
+```
+
+---
+
+## Branch de Desenvolvimento
+
+`claude/affectionate-bardeen-m09Nu`
