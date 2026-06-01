@@ -174,6 +174,48 @@ sessionIdType: 'customKey'
 sessionKey: $json.sessionId  // definido no nó Extrair Dados
 ```
 
+### Erro crítico de sintaxe no SDK n8n
+
+**Problema:** `new WorkflowBuilder(...)` / `new NodeBuilder(...)` causa erro de segurança ("new expressions are not allowed"). O SDK proíbe `new` e a variável `workflow` é reservada.
+
+**Solução:** Usar exclusivamente as funções factory do SDK:
+```javascript
+import { workflow, node, trigger, sticky, ifElse, switchCase, languageModel, memory } from '@n8n/workflow-sdk';
+
+// ERRADO
+const workflow = new WorkflowBuilder('nome');
+workflow.addNode(new NodeBuilder('tipo', 'nome')...);
+
+// CORRETO
+export default workflow('id', 'nome')
+  .add(trigger({ type: '...', version: 1, config: {...}, output: [{}] }))
+  .to(node({ type: '...', version: 1, config: { name: '...', parameters: {...} }, output: [{}] }));
+```
+
+**Erro crítico de estrutura no Switch node:**
+
+O campo `options` do nó `n8n-nodes-base.switch` deve estar no **nível de `parameters`**, não dentro de `rules`:
+
+```javascript
+// ERRADO — options dentro de rules (causa erro Vue "useInjectWorkflowId")
+parameters: { rules: { values: [...], options: { fallbackOutput: 'extra' } } }
+
+// CORRETO — options no mesmo nível que rules
+parameters: { mode: 'rules', rules: { values: [...] }, options: { fallbackOutput: 'extra' } }
+```
+
+**Subnodes do AI Agent com memória:**
+```javascript
+const draSofia = node({
+  type: '@n8n/n8n-nodes-langchain.agent',
+  version: 3.1,
+  config: {
+    subnodes: { model: claudeSonnet, memory: memoriaConversa },
+    ...
+  }
+});
+```
+
 ### Por que substituir OpenAI por Anthropic
 
 - Consistência com o padrão já comprovado na instância (Clínica Estética usa Anthropic)
