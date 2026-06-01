@@ -116,6 +116,72 @@ month=cron_expr[3], day_of_week=cron_expr[4]
 
 ---
 
+## Workflow Clínica Odontológica (n8n)
+
+**ID:** `1fuGok0a3BGO2wbL`
+**URL:** `https://n8n.vps8247.panel.icontainer.net/workflow/1fuGok0a3BGO2wbL`
+**Agente:** Dra. Sofia — atendente IA da clínica dental
+
+### Problema: Workflow "aparece na área de trabalho mas não abre"
+
+**Causa raiz:** JSONs gerados pelo antigo construtor de IA do n8n têm inconsistências internas nos schemas de parâmetros que não correspondem às versões atuais dos nodes. O n8n falha silenciosamente ao tentar carregar o editor.
+
+**Solução:** Identificar um workflow funcional na mesma instância como referência, extrair seus tipos/versões exatos de nodes e reconstruir do zero com o SDK.
+
+**Workflow de referência usado:** `5ZIuWiek5auvt8rg` (Atendente Clínica Estética) — padrão comprovado de WhatsApp + Anthropic nesta instância.
+
+### Nodes comprovados nesta instância n8n
+
+| Node | Versão | Credencial |
+|---|---|---|
+| `n8n-nodes-base.whatsAppTrigger` | v1 | `WhatsApp Trigger API` |
+| `n8n-nodes-base.whatsApp` | v1.1 | `WhatsApp Business Cloud` |
+| `n8n-nodes-base.httpRequest` (mídia) | v4.4 | `predefinedCredentialType: whatsAppApi` |
+| `@n8n/n8n-nodes-langchain.lmChatAnthropic` | v1.3 | `Anthropic account` (auto-atribuída) |
+| `@n8n/n8n-nodes-langchain.memoryBufferWindow` | v1.3 | — |
+| `@n8n/n8n-nodes-langchain.agent` | v1.8 | — |
+| `n8n-nodes-base.set` | v3.4 | — |
+| `n8n-nodes-base.switch` | v3.4 | — |
+| `n8n-nodes-base.if` | v2.3 | — |
+
+### Estrutura do payload WhatsApp Trigger
+
+```javascript
+// CORRETO — WhatsApp Trigger nativo
+$json.entry[0].changes[0].value.messages[0]
+
+// ERRADO — não existe no trigger nativo (era padrão do webhook genérico)
+$json.body.entry[0].changes[0].value.messages[0]
+```
+
+### Arquitetura do workflow (16 nodes)
+
+```
+WhatsApp Trigger → [É Mensagem Recebida?]
+  → Extrair Dados → [Tipo de Mensagem]
+    ├── Texto  → Preparar Texto ──────────────────────────┐
+    ├── Imagem → Obter URL → Baixar Imagem → Preparar ────┤
+    └── Áudio  → Obter URL → Baixar Áudio  → Preparar ────┘
+                                              → Dra. Sofia (AI Agent)
+                                              → Enviar Resposta WhatsApp
+```
+
+### Memória de sessão (memoryBufferWindow)
+
+```javascript
+// sessionKey para isolar memória por conversa
+sessionIdType: 'customKey'
+sessionKey: $json.sessionId  // definido no nó Extrair Dados
+```
+
+### Por que substituir OpenAI por Anthropic
+
+- Consistência com o padrão já comprovado na instância (Clínica Estética usa Anthropic)
+- Evita dependência de credencial separada (OpenAI) quando Anthropic já está configurado
+- Claude Sonnet (`claude-sonnet-4-5-20250929`) suporta visão via `passthroughBinaryImages: true`
+
+---
+
 ## Como Rodar (Python)
 
 ```bash
